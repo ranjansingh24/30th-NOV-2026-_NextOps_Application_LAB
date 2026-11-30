@@ -1,19 +1,289 @@
-# Starter pipeline
-# Start with a minimal pipeline that you can customize to build and deploy your code.
-# Add steps that build, run tests, deploy, and more:
-# https://aka.ms/yaml
+# NextOps – Azure Cloud Application Deployment
+# Multi-Stage CI/CD Pipeline (Frontend + Backend + Parent/Child Terraform)
+# Uses Self-Hosted Agent Pool: Ranjan_POOL (works in Private ADO projects without hosted parallelism)
+
+parameters:
+  - name: subscriptionId
+    displayName: "Azure Subscription ID"
+    type: string
+    default: "77a03e5b-c460-4ff7-b5fc-dd396ec8ca63"
+
+  - name: tenantId
+    displayName: "Azure Tenant ID"
+    type: string
+    default: "ce98c060-5592-4f31-bc33-905b8c32dc94"
+
+  - name: clientId
+    displayName: "Azure Client ID"
+    type: string
+    default: "db8d911f-6fcc-4f36-a189-354e2013a3fe"
+
+  - name: clientSecret
+    displayName: "Azure Client Secret"
+    type: string
+    default: "$(CLIENT_SECRET)"
+
+  - name: storageResourceGroup
+    displayName: "Storage Resource Group Name"
+    type: string
+    default: "B18_G2_RG"
+
+  - name: storageAccountName
+    displayName: "Storage Account Name"
+    type: string
+    default: "b18g2groupstorage"
+
+  - name: containerName
+    displayName: "Container Name"
+    type: string
+    default: "b18g2container"
+
+  - name: tfstateKey
+    displayName: "Terraform State Key"
+    type: string
+    default: "nextops.terraform.tfstate"
+
+  - name: workingDirectory
+    displayName: "Terraform Parent Module Directory"
+    type: string
+    default: "Parent-Moudle"
 
 trigger:
-- main
+  branches:
+    include:
+      - main
+
+pr:
+  branches:
+    include:
+      - main
 
 pool:
-  vmImage: ubuntu-latest
+  name: Ranjan_POOL
 
-steps:
-- script: echo Hello, world!
-  displayName: 'Run a one-line script'
+variables:
+  ARM_CLIENT_ID: ${{ parameters.clientId }}
+  ARM_CLIENT_SECRET: ${{ parameters.clientSecret }}
+  ARM_TENANT_ID: ${{ parameters.tenantId }}
+  ARM_SUBSCRIPTION_ID: ${{ parameters.subscriptionId }}
+  TF_IN_AUTOMATION: "true"
+  CHECKPOINT_DISABLE: "1"
 
-- script: |
-    echo Add other tasks to build, test, and deploy your project.
-    echo See https://aka.ms/yaml
-  displayName: 'Run a multi-line script'
+stages:
+  # -------------------------------------------------------------
+  # STAGE 1: Build Frontend & Backend Application
+  # -------------------------------------------------------------
+  - stage: Build_Stage
+    displayName: "Build Stage (Frontend & Backend)"
+    jobs:
+      - job: Build_Job
+        displayName: "Build Job"
+        pool:
+          name: Ranjan_POOL
+        steps:
+          - powershell: |
+              $ErrorActionPreference = "Stop"
+              if (Get-Command npm -ErrorAction SilentlyContinue) {
+                  Write-Host "Installing and building NextOps Frontend..."
+                  Set-Location "$(Build.SourcesDirectory)/frontend"
+                  npm install
+                  npm run build
+                  Write-Host "Installing NextOps Backend dependencies..."
+                  Set-Location "$(Build.SourcesDirectory)/backend"
+                  npm install
+              } else {
+                  Write-Host "Node/NPM not preinstalled on self-hosted agent; staging frontend/src to frontend/dist for artifact publish..."
+                  New-Item -ItemType Directory -Force -Path "$(Build.SourcesDirectory)/frontend/dist" | Out-Null
+                  Copy-Item -Path "$(Build.SourcesDirectory)/frontend/src/*" -Destination "$(Build.SourcesDirectory)/frontend/dist/" -Force
+              }
+            displayName: "NPM Install & Build (Frontend & Backend)"
+
+          - task: PublishBuildArtifacts@1
+            displayName: "Publish Frontend Artifact"
+            inputs:
+              PathtoPublish: "$(Build.SourcesDirectory)/frontend/dist"
+              ArtifactName: "frontend-dist"
+              publishLocation: "Container"
+
+          - task: PublishBuildArtifacts@1
+            displayName: "Publish Backend Artifact"
+            inputs:
+              PathtoPublish: "$(Build.SourcesDirectory)/backend"
+              ArtifactName: "backend-app"
+              publishLocation: "Container"
+
+  # -------------------------------------------------------------
+  # STAGE 2: Terraform Init & Validate (Parent-Child Modules)
+  # -------------------------------------------------------------
+  - stage: Init_Validate
+    displayName: "Terraform Init & Validate"
+    dependsOn: Build_Stage
+    jobs:
+      - job: init_validate_job
+        displayName: "Init & Validate Parent Module"
+        pool:
+          name: Ranjan_POOL
+        steps:
+          - powershell: |
+              Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
+              $env:ARM_CLIENT_ID="${{ parameters.clientId }}"
+              $env:ARM_CLIENT_SECRET="${{ parameters.clientSecret }}"
+              $env:ARM_TENANT_ID="${{ parameters.tenantId }}"
+              $env:ARM_SUBSCRIPTION_ID="${{ parameters.subscriptionId }}"
+
+              terraform init -input=false `
+                -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" `
+                -backend-config="storage_account_name=${{ parameters.storageAccountName }}" `
+                -backend-config="container_name=${{ parameters.containerName }}" `
+                -backend-config="key=${{ parameters.tfstateKey }}" `
+                -backend-config="subscription_id=${{ parameters.subscriptionId }}" `
+                -backend-config="tenant_id=${{ parameters.tenantId }}" `
+                -backend-config="client_id=${{ parameters.clientId }}" `
+                -backend-config="client_secret=${{ parameters.clientSecret }}"
+
+              terraform validate
+            displayName: "Terraform Init and Validate"
+
+  # -------------------------------------------------------------
+  # STAGE 3: Terraform Plan
+  # -------------------------------------------------------------
+  - stage: Plan
+    displayName: "Terraform Plan"
+    dependsOn: Init_Validate
+    jobs:
+      - job: plan_job
+        displayName: "Plan Infrastructure"
+        pool:
+          name: Ranjan_POOL
+        steps:
+          - powershell: |
+              Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
+              $env:ARM_CLIENT_ID="${{ parameters.clientId }}"
+              $env:ARM_CLIENT_SECRET="${{ parameters.clientSecret }}"
+              $env:ARM_TENANT_ID="${{ parameters.tenantId }}"
+              $env:ARM_SUBSCRIPTION_ID="${{ parameters.subscriptionId }}"
+
+              terraform init -input=false `
+                -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" `
+                -backend-config="storage_account_name=${{ parameters.storageAccountName }}" `
+                -backend-config="container_name=${{ parameters.containerName }}" `
+                -backend-config="key=${{ parameters.tfstateKey }}" `
+                -backend-config="subscription_id=${{ parameters.subscriptionId }}" `
+                -backend-config="tenant_id=${{ parameters.tenantId }}" `
+                -backend-config="client_id=${{ parameters.clientId }}" `
+                -backend-config="client_secret=${{ parameters.clientSecret }}"
+
+              terraform plan -input=false -out=tfplan
+            displayName: "Terraform Plan"
+
+  # -------------------------------------------------------------
+  # STAGE 4: Terraform Apply
+  # -------------------------------------------------------------
+  - stage: Apply
+    displayName: "Terraform Apply"
+    dependsOn: Plan
+    jobs:
+      - job: apply_job
+        displayName: "Apply Infrastructure"
+        pool:
+          name: Ranjan_POOL
+        steps:
+          - powershell: |
+              Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
+              $env:ARM_CLIENT_ID="${{ parameters.clientId }}"
+              $env:ARM_CLIENT_SECRET="${{ parameters.clientSecret }}"
+              $env:ARM_TENANT_ID="${{ parameters.tenantId }}"
+              $env:ARM_SUBSCRIPTION_ID="${{ parameters.subscriptionId }}"
+
+              terraform init -input=false `
+                -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" `
+                -backend-config="storage_account_name=${{ parameters.storageAccountName }}" `
+                -backend-config="container_name=${{ parameters.containerName }}" `
+                -backend-config="key=${{ parameters.tfstateKey }}" `
+                -backend-config="subscription_id=${{ parameters.subscriptionId }}" `
+                -backend-config="tenant_id=${{ parameters.tenantId }}" `
+                -backend-config="client_id=${{ parameters.clientId }}" `
+                -backend-config="client_secret=${{ parameters.clientSecret }}"
+
+              terraform apply -input=false -auto-approve
+              terraform output -json
+            displayName: "Terraform Apply"
+
+  # -------------------------------------------------------------
+  # STAGE 5: Deploy Frontend & Backend to Azure VMs
+  # -------------------------------------------------------------
+  - stage: Deploystage
+    displayName: "Deploystage (Frontend & Backend)"
+    dependsOn: Apply
+    jobs:
+      - job: Deployjob
+        displayName: "Deployjob"
+        pool:
+          name: Ranjan_POOL
+        steps:
+          - task: DownloadBuildArtifacts@0
+            displayName: "Download Frontend & Backend Artifacts"
+            inputs:
+              buildType: "current"
+              downloadType: "specific"
+              downloadPath: "$(Pipeline.Workspace)/artifacts"
+
+          - powershell: |
+              az login --service-principal -u "${{ parameters.clientId }}" -p "${{ parameters.clientSecret }}" --tenant "${{ parameters.tenantId }}" | Out-Null
+              az account set --subscription "${{ parameters.subscriptionId }}"
+
+              $rg = "Ranjan_NextOps_RG"
+              $frontendIp = az network public-ip show -g $rg -n pip-nextops-frontend --query ipAddress -o tsv
+              $backendPrivateIp = az network nic show -g $rg -n nic-nextops-backend --query "ipConfigurations[0].privateIPAddress" -o tsv
+              $pgFqdn = az postgres flexible-server show -g $rg -n nextops-postgres-ranjan-01 --query fullyQualifiedDomainName -o tsv
+
+              $envContent = @"
+              PORT=5000
+              PGHOST=$pgFqdn
+              PGPORT=5432
+              PGUSER=psqladmin
+              PGPASSWORD=P@ssw0rd123456!
+              PGDATABASE=nextops_db
+              "@ -replace '(?m)^\s+', ''
+              $envB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($envContent))
+
+              Write-Host "Deploying Backend to vm-nextops-backend..."
+              az vm run-command invoke -g $rg -n vm-nextops-backend --command-id RunShellScript --scripts `
+                "curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt-get install -y nodejs git" `
+                "sudo rm -rf /opt/nextops-app && sudo git clone -b main https://github.com/ranjansingh24/30th-NOV-2026-_NextOps_Application_LAB.git /opt/nextops-app" `
+                "cd /opt/nextops-app/backend && sudo npm install --omit=dev" `
+                "echo $envB64 | base64 -d | sudo tee /opt/nextops-app/backend/.env > /dev/null" `
+                "sudo npm install -g pm2 && cd /opt/nextops-app/backend && sudo pm2 delete nextops-backend || true && sudo pm2 start server.js --name nextops-backend && sudo pm2 save"
+
+              $nginxConf = @"
+              server {
+                  listen 80 default_server;
+                  server_name _;
+                  root /var/www/nextops;
+                  index index.html;
+                  location /api/ {
+                      proxy_pass http://${backendPrivateIp}:5000/api/;
+                      proxy_http_version 1.1;
+                      proxy_set_header Host `$host;
+                      proxy_set_header X-Real-IP `$remote_addr;
+                  }
+                  location / {
+                      try_files `$uri `$uri/ /index.html;
+                  }
+              }
+              "@ -replace '(?m)^              ', ''
+              $nginxB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($nginxConf))
+
+              Write-Host "Deploying Frontend to vm-nextops-frontend..."
+              az vm run-command invoke -g $rg -n vm-nextops-frontend --command-id RunShellScript --scripts `
+                "curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt-get install -y nodejs nginx git" `
+                "sudo rm -rf /opt/nextops-app && sudo git clone -b main https://github.com/ranjansingh24/30th-NOV-2026-_NextOps_Application_LAB.git /opt/nextops-app" `
+                "cd /opt/nextops-app/frontend && sudo npm install && sudo npm run build" `
+                "sudo rm -rf /var/www/nextops && sudo mkdir -p /var/www/nextops && sudo cp -r /opt/nextops-app/frontend/dist/* /var/www/nextops/" `
+                "echo $nginxB64 | base64 -d | sudo tee /etc/nginx/sites-available/default > /dev/null" `
+                "sudo nginx -t && sudo systemctl restart nginx"
+
+              Write-Host "===================================================="
+              Write-Host "NextOps Application Live URL: http://$frontendIp"
+              Write-Host "===================================================="
+            displayName: "Deploy Frontend & Backend to Azure VMs"
