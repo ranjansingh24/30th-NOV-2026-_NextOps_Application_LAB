@@ -1,0 +1,10 @@
+{
+  "name": "nextops-frontend",
+  "version": "1.0.0",
+  "description": "NextOps Industrial Thermal Power Generation Digital Twin Frontend",
+  "scripts": {
+    "build": "node build.js",
+    "start": "node build.js"
+  }
+}
+
