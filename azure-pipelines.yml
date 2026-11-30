@@ -227,28 +227,25 @@ stages:
               $backendPrivateIp = az network nic show -g $rg -n nic-nextops-backend --query "ipConfigurations[0].privateIPAddress" -o tsv
               $pgFqdn = az postgres flexible-server show -g $rg -n nextops-postgres-ranjan-01 --query fullyQualifiedDomainName -o tsv
 
-              Write-Host "Deploying Backend to vm-nextops-backend..."
-              az vm run-command invoke -g $rg -n vm-nextops-backend --command-id RunShellScript --scripts `
-                "curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt-get install -y nodejs git" `
-                "sudo rm -rf /opt/nextops-app && sudo git clone -b main https://github.com/ranjansingh24/30th-NOV-2026-_NextOps_Application_LAB.git /opt/nextops-app" `
-                "cd /opt/nextops-app/backend && sudo npm install --omit=dev" `
-                "sudo tee /opt/nextops-app/backend/.env > /dev/null <<EOF
+              $envContent = @"
               PORT=5000
               PGHOST=$pgFqdn
               PGPORT=5432
               PGUSER=psqladmin
               PGPASSWORD=P@ssw0rd123456!
               PGDATABASE=nextops_db
-              EOF" `
+              "@ -replace '(?m)^\s+', ''
+              $envB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($envContent))
+
+              Write-Host "Deploying Backend to vm-nextops-backend..."
+              az vm run-command invoke -g $rg -n vm-nextops-backend --command-id RunShellScript --scripts `
+                "curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt-get install -y nodejs git" `
+                "sudo rm -rf /opt/nextops-app && sudo git clone -b main https://github.com/ranjansingh24/30th-NOV-2026-_NextOps_Application_LAB.git /opt/nextops-app" `
+                "cd /opt/nextops-app/backend && sudo npm install --omit=dev" `
+                "echo $envB64 | base64 -d | sudo tee /opt/nextops-app/backend/.env > /dev/null" `
                 "sudo npm install -g pm2 && cd /opt/nextops-app/backend && sudo pm2 delete nextops-backend || true && sudo pm2 start server.js --name nextops-backend && sudo pm2 save"
 
-              Write-Host "Deploying Frontend to vm-nextops-frontend..."
-              az vm run-command invoke -g $rg -n vm-nextops-frontend --command-id RunShellScript --scripts `
-                "curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt-get install -y nodejs nginx git" `
-                "sudo rm -rf /opt/nextops-app && sudo git clone -b main https://github.com/ranjansingh24/30th-NOV-2026-_NextOps_Application_LAB.git /opt/nextops-app" `
-                "cd /opt/nextops-app/frontend && sudo npm install && sudo npm run build" `
-                "sudo rm -rf /var/www/nextops && sudo mkdir -p /var/www/nextops && sudo cp -r /opt/nextops-app/frontend/dist/* /var/www/nextops/" `
-                "sudo tee /etc/nginx/sites-available/default > /dev/null <<EOF
+              $nginxConf = @"
               server {
                   listen 80 default_server;
                   server_name _;
@@ -257,14 +254,23 @@ stages:
                   location /api/ {
                       proxy_pass http://${backendPrivateIp}:5000/api/;
                       proxy_http_version 1.1;
-                      proxy_set_header Host \$host;
-                      proxy_set_header X-Real-IP \$remote_addr;
+                      proxy_set_header Host `$host;
+                      proxy_set_header X-Real-IP `$remote_addr;
                   }
                   location / {
-                      try_files \$uri \$uri/ /index.html;
+                      try_files `$uri `$uri/ /index.html;
                   }
               }
-              EOF" `
+              "@ -replace '(?m)^              ', ''
+              $nginxB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($nginxConf))
+
+              Write-Host "Deploying Frontend to vm-nextops-frontend..."
+              az vm run-command invoke -g $rg -n vm-nextops-frontend --command-id RunShellScript --scripts `
+                "curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt-get install -y nodejs nginx git" `
+                "sudo rm -rf /opt/nextops-app && sudo git clone -b main https://github.com/ranjansingh24/30th-NOV-2026-_NextOps_Application_LAB.git /opt/nextops-app" `
+                "cd /opt/nextops-app/frontend && sudo npm install && sudo npm run build" `
+                "sudo rm -rf /var/www/nextops && sudo mkdir -p /var/www/nextops && sudo cp -r /opt/nextops-app/frontend/dist/* /var/www/nextops/" `
+                "echo $nginxB64 | base64 -d | sudo tee /etc/nginx/sites-available/default > /dev/null" `
                 "sudo nginx -t && sudo systemctl restart nginx"
 
               Write-Host "===================================================="
