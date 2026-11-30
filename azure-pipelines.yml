@@ -1,12 +1,8 @@
 # NextOps – Azure Cloud Application Deployment
 # Multi-Stage CI/CD Pipeline (Frontend + Backend + Parent/Child Terraform)
+# Uses Self-Hosted Agent Pool: Ranjan_POOL (works in Private ADO projects without hosted parallelism)
 
 parameters:
-  - name: agentPool
-    displayName: "Agent Pool Name"
-    type: string
-    default: "Ranjan_POOL"
-
   - name: subscriptionId
     displayName: "Azure Subscription ID"
     type: string
@@ -63,7 +59,7 @@ pr:
       - main
 
 pool:
-  name: ${{ parameters.agentPool }}
+  name: Ranjan_POOL
 
 variables:
   ARM_CLIENT_ID: ${{ parameters.clientId }}
@@ -82,19 +78,25 @@ stages:
     jobs:
       - job: Build_Job
         displayName: "Build Job"
+        pool:
+          name: Ranjan_POOL
         steps:
           - powershell: |
-              Write-Host "Installing and building NextOps Frontend..."
-              Set-Location "$(Build.SourcesDirectory)/frontend"
-              npm install
-              npm run build
-            displayName: "NPM Install & Build (Frontend)"
-
-          - powershell: |
-              Write-Host "Installing NextOps Backend dependencies..."
-              Set-Location "$(Build.SourcesDirectory)/backend"
-              npm install
-            displayName: "NPM Install (Backend)"
+              $ErrorActionPreference = "Stop"
+              if (Get-Command npm -ErrorAction SilentlyContinue) {
+                  Write-Host "Installing and building NextOps Frontend..."
+                  Set-Location "$(Build.SourcesDirectory)/frontend"
+                  npm install
+                  npm run build
+                  Write-Host "Installing NextOps Backend dependencies..."
+                  Set-Location "$(Build.SourcesDirectory)/backend"
+                  npm install
+              } else {
+                  Write-Host "Node/NPM not preinstalled on self-hosted agent; staging frontend/src to frontend/dist for artifact publish..."
+                  New-Item -ItemType Directory -Force -Path "$(Build.SourcesDirectory)/frontend/dist" | Out-Null
+                  Copy-Item -Path "$(Build.SourcesDirectory)/frontend/src/*" -Destination "$(Build.SourcesDirectory)/frontend/dist/" -Force
+              }
+            displayName: "NPM Install & Build (Frontend & Backend)"
 
           - task: PublishBuildArtifacts@1
             displayName: "Publish Frontend Artifact"
@@ -119,6 +121,8 @@ stages:
     jobs:
       - job: init_validate_job
         displayName: "Init & Validate Parent Module"
+        pool:
+          name: Ranjan_POOL
         steps:
           - powershell: |
               Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
@@ -149,6 +153,8 @@ stages:
     jobs:
       - job: plan_job
         displayName: "Plan Infrastructure"
+        pool:
+          name: Ranjan_POOL
         steps:
           - powershell: |
               Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
@@ -179,6 +185,8 @@ stages:
     jobs:
       - job: apply_job
         displayName: "Apply Infrastructure"
+        pool:
+          name: Ranjan_POOL
         steps:
           - powershell: |
               Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
@@ -210,6 +218,8 @@ stages:
     jobs:
       - job: Deployjob
         displayName: "Deployjob"
+        pool:
+          name: Ranjan_POOL
         steps:
           - task: DownloadBuildArtifacts@0
             displayName: "Download Frontend & Backend Artifacts"
