@@ -201,10 +201,11 @@ stages:
           name: Ranjan_POOL
         steps:
           - task: DownloadBuildArtifacts@0
-            displayName: "Download Frontend & Backend Artifacts"
+            displayName: "Download Frontend Artifact"
             inputs:
               buildType: "current"
-              downloadType: "specific"
+              downloadType: "single"
+              artifactName: "frontend-dist"
               downloadPath: "$(Pipeline.Workspace)/artifacts"
 
           - powershell: |
