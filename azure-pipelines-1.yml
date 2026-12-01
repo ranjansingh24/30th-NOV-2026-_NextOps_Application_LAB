@@ -130,6 +130,11 @@ stages:
               if ($env:ARM_CLIENT_SECRET -match '^[0-9a-fA-F-]{36}$') {
                   throw "CLIENT_SECRET looks like a 36-char GUID (Secret ID), not the 40-char Secret Value!"
               }
+              $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($env:ARM_CLIENT_SECRET))).Replace('-','').ToLower().Substring(0,16)
+              Write-Host "Using ARM_CLIENT_ID=$env:ARM_CLIENT_ID, SecretLength=$($env:ARM_CLIENT_SECRET.Length), ShaPrefix=$sha"
+              if ($sha -ne "493fec5379728c0f") {
+                  throw "ADO variable CLIENT_SECRET (length $($env:ARM_CLIENT_SECRET.Length), sha $sha) does NOT match the active secret for db8d911f-6fcc-4f36-a189-354e2013a3fe! Update CLIENT_SECRET under Pipeline -> Edit -> Variables (and check Library Variable Groups)."
+              }
               Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
               terraform init -reconfigure -input=false -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" -backend-config="storage_account_name=${{ parameters.storageAccountName }}" -backend-config="container_name=${{ parameters.containerName }}" -backend-config="key=${{ parameters.tfstateKey }}"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
