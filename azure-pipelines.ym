@@ -18,11 +18,6 @@ parameters:
     type: string
     default: "db8d911f-6fcc-4f36-a189-354e2013a3fe"
 
-  - name: clientSecret
-    displayName: "Azure Client Secret"
-    type: string
-    default: "$(CLIENT_SECRET)"
-
   - name: storageResourceGroup
     displayName: "Storage Resource Group Name"
     type: string
@@ -63,7 +58,6 @@ pool:
 
 variables:
   ARM_CLIENT_ID: ${{ parameters.clientId }}
-  ARM_CLIENT_SECRET: ${{ parameters.clientSecret }}
   ARM_TENANT_ID: ${{ parameters.tenantId }}
   ARM_SUBSCRIPTION_ID: ${{ parameters.subscriptionId }}
   TF_IN_AUTOMATION: "true"
@@ -129,19 +123,21 @@ stages:
         steps:
           - powershell: |
               $ErrorActionPreference = "Stop"
-              Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
-              $env:ARM_CLIENT_ID = "${{ parameters.clientId }}"
-              $env:ARM_CLIENT_SECRET = "${{ parameters.clientSecret }}"
-              $env:ARM_TENANT_ID = "${{ parameters.tenantId }}"
-              $env:ARM_SUBSCRIPTION_ID = "${{ parameters.subscriptionId }}"
+              $env:ARM_CLIENT_SECRET = "$($env:ARM_CLIENT_SECRET)".Trim()
               if ([string]::IsNullOrWhiteSpace($env:ARM_CLIENT_SECRET) -or $env:ARM_CLIENT_SECRET -like '*CLIENT_SECRET*') {
                   throw "CLIENT_SECRET pipeline variable is missing! Add CLIENT_SECRET under Pipeline -> Edit -> Variables."
               }
+              if ($env:ARM_CLIENT_SECRET -match '^[0-9a-fA-F-]{36}$') {
+                  throw "CLIENT_SECRET looks like a 36-char GUID (Secret ID), not the 40-char Secret Value!"
+              }
+              Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
               terraform init -reconfigure -input=false -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" -backend-config="storage_account_name=${{ parameters.storageAccountName }}" -backend-config="container_name=${{ parameters.containerName }}" -backend-config="key=${{ parameters.tfstateKey }}"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               terraform validate
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             displayName: "Terraform Init and Validate"
+            env:
+              ARM_CLIENT_SECRET: $(CLIENT_SECRET)
 
   # -------------------------------------------------------------
   # STAGE 3: Terraform Plan
@@ -157,19 +153,18 @@ stages:
         steps:
           - powershell: |
               $ErrorActionPreference = "Stop"
-              Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
-              $env:ARM_CLIENT_ID = "${{ parameters.clientId }}"
-              $env:ARM_CLIENT_SECRET = "${{ parameters.clientSecret }}"
-              $env:ARM_TENANT_ID = "${{ parameters.tenantId }}"
-              $env:ARM_SUBSCRIPTION_ID = "${{ parameters.subscriptionId }}"
+              $env:ARM_CLIENT_SECRET = "$($env:ARM_CLIENT_SECRET)".Trim()
               if ([string]::IsNullOrWhiteSpace($env:ARM_CLIENT_SECRET) -or $env:ARM_CLIENT_SECRET -like '*CLIENT_SECRET*') {
-                  throw "CLIENT_SECRET pipeline variable is missing! Add CLIENT_SECRET under Pipeline -> Edit -> Variables."
+                  throw "CLIENT_SECRET pipeline variable is missing!"
               }
+              Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
               terraform init -reconfigure -input=false -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" -backend-config="storage_account_name=${{ parameters.storageAccountName }}" -backend-config="container_name=${{ parameters.containerName }}" -backend-config="key=${{ parameters.tfstateKey }}"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               terraform plan -input=false -out=tfplan
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             displayName: "Terraform Plan"
+            env:
+              ARM_CLIENT_SECRET: $(CLIENT_SECRET)
 
   # -------------------------------------------------------------
   # STAGE 4: Terraform Apply
@@ -185,20 +180,19 @@ stages:
         steps:
           - powershell: |
               $ErrorActionPreference = "Stop"
-              Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
-              $env:ARM_CLIENT_ID = "${{ parameters.clientId }}"
-              $env:ARM_CLIENT_SECRET = "${{ parameters.clientSecret }}"
-              $env:ARM_TENANT_ID = "${{ parameters.tenantId }}"
-              $env:ARM_SUBSCRIPTION_ID = "${{ parameters.subscriptionId }}"
+              $env:ARM_CLIENT_SECRET = "$($env:ARM_CLIENT_SECRET)".Trim()
               if ([string]::IsNullOrWhiteSpace($env:ARM_CLIENT_SECRET) -or $env:ARM_CLIENT_SECRET -like '*CLIENT_SECRET*') {
-                  throw "CLIENT_SECRET pipeline variable is missing! Add CLIENT_SECRET under Pipeline -> Edit -> Variables."
+                  throw "CLIENT_SECRET pipeline variable is missing!"
               }
+              Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
               terraform init -reconfigure -input=false -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" -backend-config="storage_account_name=${{ parameters.storageAccountName }}" -backend-config="container_name=${{ parameters.containerName }}" -backend-config="key=${{ parameters.tfstateKey }}"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               terraform apply -input=false -auto-approve
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               terraform output -json
             displayName: "Terraform Apply"
+            env:
+              ARM_CLIENT_SECRET: $(CLIENT_SECRET)
 
   # -------------------------------------------------------------
   # STAGE 5: Deploy Frontend & Backend to Azure VMs
@@ -222,7 +216,8 @@ stages:
 
           - powershell: |
               $ErrorActionPreference = "Stop"
-              az login --service-principal -u "${{ parameters.clientId }}" -p "${{ parameters.clientSecret }}" --tenant "${{ parameters.tenantId }}" | Out-Null
+              $secret = "$($env:ARM_CLIENT_SECRET)".Trim()
+              az login --service-principal -u "${{ parameters.clientId }}" -p "$secret" --tenant "${{ parameters.tenantId }}" | Out-Null
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               az account set --subscription "${{ parameters.subscriptionId }}"
 
@@ -281,3 +276,5 @@ stages:
               Write-Host "NextOps Application Live URL: http://$frontendIp"
               Write-Host "===================================================="
             displayName: "Deploy Frontend & Backend to Azure VMs"
+            env:
+              ARM_CLIENT_SECRET: $(CLIENT_SECRET)
