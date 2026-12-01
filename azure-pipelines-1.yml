@@ -1,6 +1,6 @@
 # NextOps – Azure Cloud Application Deployment
 # Multi-Stage CI/CD Pipeline (Frontend + Backend + Parent/Child Terraform)
-# Uses Self-Hosted Agent Pool: Ranjan_POOL (works in Private ADO projects without hosted parallelism)
+# Uses Self-Hosted Agent Pool: Ranjan_POOL
 
 parameters:
   - name: subscriptionId
@@ -17,11 +17,6 @@ parameters:
     displayName: "Azure Client ID"
     type: string
     default: "db8d911f-6fcc-4f36-a189-354e2013a3fe"
-
-  - name: clientSecret
-    displayName: "Azure Client Secret"
-    type: string
-    default: "$(CLIENT_SECRET)"
 
   - name: storageResourceGroup
     displayName: "Storage Resource Group Name"
@@ -63,7 +58,6 @@ pool:
 
 variables:
   ARM_CLIENT_ID: ${{ parameters.clientId }}
-  ARM_CLIENT_SECRET: ${{ parameters.clientSecret }}
   ARM_TENANT_ID: ${{ parameters.tenantId }}
   ARM_SUBSCRIPTION_ID: ${{ parameters.subscriptionId }}
   TF_IN_AUTOMATION: "true"
@@ -87,12 +81,15 @@ stages:
                   Write-Host "Installing and building NextOps Frontend..."
                   Set-Location "$(Build.SourcesDirectory)/frontend"
                   npm install
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                   npm run build
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                   Write-Host "Installing NextOps Backend dependencies..."
                   Set-Location "$(Build.SourcesDirectory)/backend"
                   npm install
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               } else {
-                  Write-Host "Node/NPM not preinstalled on self-hosted agent; staging frontend/src to frontend/dist for artifact publish..."
+                  Write-Host "Node/NPM not preinstalled on agent; staging frontend/src to frontend/dist..."
                   New-Item -ItemType Directory -Force -Path "$(Build.SourcesDirectory)/frontend/dist" | Out-Null
                   Copy-Item -Path "$(Build.SourcesDirectory)/frontend/src/*" -Destination "$(Build.SourcesDirectory)/frontend/dist/" -Force
               }
@@ -125,24 +122,18 @@ stages:
           name: Ranjan_POOL
         steps:
           - powershell: |
+              $ErrorActionPreference = "Stop"
+              if ([string]::IsNullOrWhiteSpace($env:ARM_CLIENT_SECRET) -or $env:ARM_CLIENT_SECRET -like '*CLIENT_SECRET*') {
+                  throw "CLIENT_SECRET pipeline variable is missing! Add CLIENT_SECRET under Pipeline -> Edit -> Variables."
+              }
               Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
-              $env:ARM_CLIENT_ID="${{ parameters.clientId }}"
-              $env:ARM_CLIENT_SECRET="${{ parameters.clientSecret }}"
-              $env:ARM_TENANT_ID="${{ parameters.tenantId }}"
-              $env:ARM_SUBSCRIPTION_ID="${{ parameters.subscriptionId }}"
-
-              terraform init -input=false `
-                -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" `
-                -backend-config="storage_account_name=${{ parameters.storageAccountName }}" `
-                -backend-config="container_name=${{ parameters.containerName }}" `
-                -backend-config="key=${{ parameters.tfstateKey }}" `
-                -backend-config="subscription_id=${{ parameters.subscriptionId }}" `
-                -backend-config="tenant_id=${{ parameters.tenantId }}" `
-                -backend-config="client_id=${{ parameters.clientId }}" `
-                -backend-config="client_secret=${{ parameters.clientSecret }}"
-
+              terraform init -reconfigure -input=false -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" -backend-config="storage_account_name=${{ parameters.storageAccountName }}" -backend-config="container_name=${{ parameters.containerName }}" -backend-config="key=${{ parameters.tfstateKey }}"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               terraform validate
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             displayName: "Terraform Init and Validate"
+            env:
+              ARM_CLIENT_SECRET: $(CLIENT_SECRET)
 
   # -------------------------------------------------------------
   # STAGE 3: Terraform Plan
@@ -157,24 +148,18 @@ stages:
           name: Ranjan_POOL
         steps:
           - powershell: |
+              $ErrorActionPreference = "Stop"
+              if ([string]::IsNullOrWhiteSpace($env:ARM_CLIENT_SECRET) -or $env:ARM_CLIENT_SECRET -like '*CLIENT_SECRET*') {
+                  throw "CLIENT_SECRET pipeline variable is missing! Add CLIENT_SECRET under Pipeline -> Edit -> Variables."
+              }
               Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
-              $env:ARM_CLIENT_ID="${{ parameters.clientId }}"
-              $env:ARM_CLIENT_SECRET="${{ parameters.clientSecret }}"
-              $env:ARM_TENANT_ID="${{ parameters.tenantId }}"
-              $env:ARM_SUBSCRIPTION_ID="${{ parameters.subscriptionId }}"
-
-              terraform init -input=false `
-                -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" `
-                -backend-config="storage_account_name=${{ parameters.storageAccountName }}" `
-                -backend-config="container_name=${{ parameters.containerName }}" `
-                -backend-config="key=${{ parameters.tfstateKey }}" `
-                -backend-config="subscription_id=${{ parameters.subscriptionId }}" `
-                -backend-config="tenant_id=${{ parameters.tenantId }}" `
-                -backend-config="client_id=${{ parameters.clientId }}" `
-                -backend-config="client_secret=${{ parameters.clientSecret }}"
-
+              terraform init -reconfigure -input=false -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" -backend-config="storage_account_name=${{ parameters.storageAccountName }}" -backend-config="container_name=${{ parameters.containerName }}" -backend-config="key=${{ parameters.tfstateKey }}"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               terraform plan -input=false -out=tfplan
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             displayName: "Terraform Plan"
+            env:
+              ARM_CLIENT_SECRET: $(CLIENT_SECRET)
 
   # -------------------------------------------------------------
   # STAGE 4: Terraform Apply
@@ -189,25 +174,19 @@ stages:
           name: Ranjan_POOL
         steps:
           - powershell: |
+              $ErrorActionPreference = "Stop"
+              if ([string]::IsNullOrWhiteSpace($env:ARM_CLIENT_SECRET) -or $env:ARM_CLIENT_SECRET -like '*CLIENT_SECRET*') {
+                  throw "CLIENT_SECRET pipeline variable is missing! Add CLIENT_SECRET under Pipeline -> Edit -> Variables."
+              }
               Set-Location "$(Build.SourcesDirectory)/${{ parameters.workingDirectory }}"
-              $env:ARM_CLIENT_ID="${{ parameters.clientId }}"
-              $env:ARM_CLIENT_SECRET="${{ parameters.clientSecret }}"
-              $env:ARM_TENANT_ID="${{ parameters.tenantId }}"
-              $env:ARM_SUBSCRIPTION_ID="${{ parameters.subscriptionId }}"
-
-              terraform init -input=false `
-                -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" `
-                -backend-config="storage_account_name=${{ parameters.storageAccountName }}" `
-                -backend-config="container_name=${{ parameters.containerName }}" `
-                -backend-config="key=${{ parameters.tfstateKey }}" `
-                -backend-config="subscription_id=${{ parameters.subscriptionId }}" `
-                -backend-config="tenant_id=${{ parameters.tenantId }}" `
-                -backend-config="client_id=${{ parameters.clientId }}" `
-                -backend-config="client_secret=${{ parameters.clientSecret }}"
-
+              terraform init -reconfigure -input=false -backend-config="resource_group_name=${{ parameters.storageResourceGroup }}" -backend-config="storage_account_name=${{ parameters.storageAccountName }}" -backend-config="container_name=${{ parameters.containerName }}" -backend-config="key=${{ parameters.tfstateKey }}"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               terraform apply -input=false -auto-approve
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               terraform output -json
             displayName: "Terraform Apply"
+            env:
+              ARM_CLIENT_SECRET: $(CLIENT_SECRET)
 
   # -------------------------------------------------------------
   # STAGE 5: Deploy Frontend & Backend to Azure VMs
@@ -229,7 +208,9 @@ stages:
               downloadPath: "$(Pipeline.Workspace)/artifacts"
 
           - powershell: |
-              az login --service-principal -u "${{ parameters.clientId }}" -p "${{ parameters.clientSecret }}" --tenant "${{ parameters.tenantId }}" | Out-Null
+              $ErrorActionPreference = "Stop"
+              az login --service-principal -u "${{ parameters.clientId }}" -p "$env:ARM_CLIENT_SECRET" --tenant "${{ parameters.tenantId }}" | Out-Null
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               az account set --subscription "${{ parameters.subscriptionId }}"
 
               $rg = "Ranjan_NextOps_RG"
@@ -287,3 +268,5 @@ stages:
               Write-Host "NextOps Application Live URL: http://$frontendIp"
               Write-Host "===================================================="
             displayName: "Deploy Frontend & Backend to Azure VMs"
+            env:
+              ARM_CLIENT_SECRET: $(CLIENT_SECRET)
